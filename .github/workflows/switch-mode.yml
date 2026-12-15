@@ -1,0 +1,93 @@
+name: Switch OG Thumbnail by Recruitment Period
+
+on:
+  schedule:
+    # 2월 1일 00:00 KST (= 1월 31일 15:00 UTC) -> 공개채용 썸네일로 자동 전환
+    - cron: '0 15 31 1 *'
+    # 2월 11일 00:00 KST (= 2월 10일 15:00 UTC) -> 기존 수업사진/일지 썸네일로 자동 복귀
+    - cron: '0 15 10 2 *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '수동 전환 모드 선택 (auto / recruit / class)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - recruit
+          - class
+
+permissions:
+  contents: write
+
+jobs:
+  switch-og:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Update OG metadata in index.html
+        env:
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          python3 - <<'EOF'
+          import os, re
+          from datetime import datetime, timezone, timedelta
+
+          KST = timezone(timedelta(hours=9))
+          now_kst = datetime.now(KST)
+
+          mode = (os.environ.get("INPUT_MODE") or "auto").strip().lower()
+          if mode == "auto":
+              # 실제 접수기간(2월 1일 ~ 2월 10일)에만 recruit 모드
+              is_recruit = (now_kst.month == 2 and 1 <= now_kst.day <= 10)
+              mode = "recruit" if is_recruit else "class"
+
+          if mode == "recruit":
+              og_block = """  <!-- OG_START -->
+            <meta property="og:type" content="website" />
+            <meta property="og:title" content="2027년 경로당 강사 공개채용" />
+            <meta property="og:description" content="여기를 눌러 강사 공개채용 지원서를 접수하세요. (2.1.~2.10.)" />
+            <meta property="og:image" content="https://kr74.github.io/class/recruit_thumb.jpg?v=2027" />
+            <title>2027년 경로당 강사 공개채용</title>
+            <!-- OG_END -->"""
+          else:
+              og_block = """  <!-- OG_START -->
+            <meta property="og:type" content="website" />
+            <meta property="og:title" content="수업사진 / 활동일지·출석부 제출" />
+            <meta property="og:description" content="여기를 눌러 링크를 확인하세요." />
+            <meta property="og:image" content="https://kr74.github.io/class/sum3.jpg" />
+            <title>수업사진 / 활동일지·출석부 제출</title>
+            <!-- OG_END -->"""
+
+          # 들여쓰기 깔끔하게 정규화
+          og_block = "\n".join("  " + line.strip() for line in og_block.splitlines())
+
+          with open("index.html", "r", encoding="utf-8") as f:
+              html = f.read()
+
+          new_html, count = re.subn(
+              r"  <!-- OG_START -->.*?<!-- OG_END -->",
+              og_block,
+              html,
+              flags=re.DOTALL,
+          )
+          if count != 1:
+              raise RuntimeError(f"OG marker block not found uniquely (count={count})")
+
+          with open("index.html", "w", encoding="utf-8") as f:
+              f.write(new_html)
+
+          print(f"[OK] Switched index.html OG metadata to mode={mode} (KST={now_kst.isoformat()})")
+          EOF
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet index.html && echo "No changes to commit." && exit 0
+          git add index.html
+          git commit -m "chore: switch OG thumbnail & title for recruitment schedule"
+          git push
