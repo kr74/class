@@ -117,16 +117,40 @@
     document.getElementById("gasFrame").src = targetUrl.toString();
 
     // =========================================================================
-    // 3. GAS 내부 iframe 요청 -> 최상위 창 카카오 주소 검색 브릿지
+    // 3. GAS 내부 iframe 요청 -> 최상위 창 카카오 주소 검색 & WebOTP 브릿지
     // =========================================================================
     let lastPostcodeRequester = null;
+    let activeOtpAbort = null;
 
     function closeTopPostcode() {
       document.getElementById("topPostcodeModal").style.display = "none";
     }
 
     window.addEventListener("message", function (ev) {
-      if (!ev || !ev.data || ev.data.type !== "OPEN_KAKAO_POSTCODE") return;
+      if (!ev || !ev.data) return;
+
+      // WebOTP SMS 자동 수신 (최상위 kr74.github.io 도메인에서 실행 -> @kr74.github.io #코드 매칭)
+      if (ev.data.type === "START_WEB_OTP") {
+        const requester = ev.source;
+        if ("OTPCredential" in window && navigator.credentials) {
+          try {
+            if (activeOtpAbort) activeOtpAbort.abort();
+            activeOtpAbort = new AbortController();
+            const sig = activeOtpAbort.signal;
+            setTimeout(() => { try { activeOtpAbort.abort(); } catch (e) {} }, 180000);
+            navigator.credentials.get({ otp: { transport: ["sms"] }, signal: sig })
+              .then(function (otp) {
+                if (otp && otp.code && requester) {
+                  requester.postMessage({ type: "WEB_OTP_CODE", code: otp.code }, "*");
+                }
+              })
+              .catch(function () {});
+          } catch (e) {}
+        }
+        return;
+      }
+
+      if (ev.data.type !== "OPEN_KAKAO_POSTCODE") return;
       lastPostcodeRequester = ev.source;
 
       const PostcodeCtor = (typeof kakao !== "undefined" && kakao.Postcode)
